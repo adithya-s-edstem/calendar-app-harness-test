@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Agent",
+      "Bash(printenv PR_NUMBER)",
+      "Bash(printenv PR_CHECKOUT)",
+      "Bash(printenv REVIEW_BODY_FILE)",
+      "Bash(node .claude/review/fetch-pr.cjs:*)",
+      "Bash(node .claude/review/fetch-diff.cjs:*)",
+      "Bash(node .claude/review/fetch-issue.cjs:*)",
+      "Bash(node .claude/review/fetch-discussion.cjs:*)",
+      "Bash(node .claude/review/fetch-backlog.cjs:*)",
+      "Bash(node .claude/review/post-review.cjs:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)"
+    ],
+    "deny": [
+      "Edit",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Bash(gh:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(git push:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|NotebookEdit|WebFetch|WebSearch",
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/review-guard.cjs\"" }
+        ]
+      }
+    ]
+  }
+}

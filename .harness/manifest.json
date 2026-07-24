@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "plugin": {
+    "name": "edx-ai-harness",
+    "version": "0.10.0"
+  },
+  "product": {
+    "name": "Calendar App",
+    "description": "a calendar application with a FastAPI backend and a React web client",
+    "layout": "mono",
+    "ticketPrefix": "",
+    "docs": {
+      "location": "docs"
+    }
+  },
+  "ci": {
+    "runnerLabel": "ubuntu-latest",
+    "nodeVersion": "22",
+    "pythonVersion": "3.12",
+    "javaVersion": "21",
+    "flutterVersion": "3.24.5",
+    "gitleaksVersion": "8.21.2"
+  },
+  "repos": [
+    {
+      "name": "Calendar App",
+      "path": ".",
+      "baseBranch": "main",
+      "stacks": [
+        "python",
+        "react"
+      ]
+    }
+  ]
+}

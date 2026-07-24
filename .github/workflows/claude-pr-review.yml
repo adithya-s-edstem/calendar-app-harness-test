@@ -1,0 +1,106 @@
+# Automated PR review. Runs Claude on a TRUSTED review server over SSH (never on the
+# GitHub runner) under the locked .claude/review/review.settings.json profile.
+#
+# Operator prerequisites (the job no-ops until these are set):
+#   - repo variable  REVIEW_ENABLED = 1
+#   - secrets        REVIEW_SSH_KEY, REVIEW_SSH_HOST, REVIEW_SSH_USER
+#                    (optional) REVIEW_SSH_KNOWN_HOSTS  — else ssh-keyscan trust-on-first-use
+#   - a review server reachable over SSH with the `claude` CLI installed and authenticated
+# Security: pull_request_target runs with secrets, so the job is gated to same-repo,
+# non-draft PRs; the harness is cloned from the base branch (trusted) and the PR is an inert checkout.
+name: Claude PR review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    if: >-
+      vars.REVIEW_ENABLED == '1' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      REPO: ${{ github.repository }}
+      REVIEW_MODEL: ""
+    steps:
+      - name: Refuse ref names with shell metacharacters
+        run: |
+          case "$HEAD_REF" in
+            (*[!A-Za-z0-9./_-]*)
+              echo "::error::Branch name contains shell metacharacters; refusing to pass it to the review server: $HEAD_REF"
+              exit 1 ;;
+          esac
+
+      - name: Configure SSH to the review server
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.REVIEW_SSH_KEY }}" > ~/.ssh/id_review
+          chmod 600 ~/.ssh/id_review
+          if [ -n "${{ secrets.REVIEW_SSH_KNOWN_HOSTS }}" ]; then
+            printf '%s\n' "${{ secrets.REVIEW_SSH_KNOWN_HOSTS }}" >> ~/.ssh/known_hosts
+          else
+            echo "REVIEW_SSH_KNOWN_HOSTS not set — falling back to ssh-keyscan (trust on first use)."
+            ssh-keyscan -H "${{ secrets.REVIEW_SSH_HOST }}" >> ~/.ssh/known_hosts
+          fi
+
+      - name: Run /pr-review-ci on the review server
+        run: |
+          ssh -i ~/.ssh/id_review \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=20 \
+            "${{ secrets.REVIEW_SSH_USER }}@${{ secrets.REVIEW_SSH_HOST }}" \
+            REPO="$REPO" \
+            PR_NUMBER="$PR_NUMBER" \
+            HEAD_REF="$HEAD_REF" \
+            HEAD_SHA="$HEAD_SHA" \
+            GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" \
+            REVIEW_MODEL="$REVIEW_MODEL" \
+            'bash -s' <<'REMOTE'
+          set -euo pipefail
+          workdir="$(mktemp -d /tmp/pr-review.XXXXXXXX)"
+          trap 'rm -rf "$workdir"' EXIT
+          cd "$workdir"
+
+          git clone --depth 1 --branch main \
+            "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" harness
+          git clone --depth 50 --branch "$HEAD_REF" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" pr
+          git -C pr checkout --quiet "$HEAD_SHA"
+
+          cd harness
+
+          profile=".claude/review/review.settings.json"
+
+          model_args=()
+          if [ -n "${REVIEW_MODEL:-}" ]; then
+            model_args=(--model "$REVIEW_MODEL")
+          fi
+
+          PR_NUMBER="$PR_NUMBER" HEAD_REF="$HEAD_REF" PR_CHECKOUT="$workdir/pr" \
+            REVIEW_BODY_FILE="$workdir/review-body.md" \
+            GH_TOKEN="$GH_TOKEN" \
+            claude -p "/pr-review-ci" ${model_args[@]+"${model_args[@]}"} --permission-mode default --settings "$profile" \
+              --add-dir "$workdir/pr" \
+              --output-format stream-json --verbose 2>&1 \
+            | node .claude/review/render-stream.cjs
+
+          posted="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
+            --jq '.[].commit_id' | grep -c "^${HEAD_SHA}$" || true)"
+          if [ "${posted:-0}" -eq 0 ]; then
+            echo "::error::Review run for ${REPO}#${PR_NUMBER} posted no review for ${HEAD_SHA}."
+            exit 1
+          fi
+          REMOTE

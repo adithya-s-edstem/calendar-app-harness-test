@@ -1,0 +1,3 @@
+# Normalize line endings so harness files read consistently across OSes and produce clean diffs,
+# and so shell heredocs in the workflows (which break under CRLF) stay LF.
+* text=auto eol=lf

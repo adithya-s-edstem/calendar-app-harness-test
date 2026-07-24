@@ -1,0 +1,21 @@
+# Gitleaks configuration for the secret-scan backstop.
+# Runs in CI (.github/workflows/harness-ci.yml) on every push/PR and locally via pre-commit.
+# This complements .claude/hooks/block-secrets.cjs, which only sees Write/Edit tool
+# calls and is bypassed by shell redirects; gitleaks scans the actual files/diff.
+#
+# False positives: add the smallest possible exemption below — a path, or a
+# narrowly-scoped per-rule regex under [[rules]] (never a global [allowlist] regex,
+# which would suppress that pattern across gitleaks' entire default ruleset) — then
+# note why in the comment beside it.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Repo-wide false-positive allowlist for gitleaks."
+
+paths = [
+  '''\.env\.(example|sample|template)$''',
+  '''^\.gitleaks\.toml$''',
+  '''^\.claude/hooks/block-secrets\.cjs$''',
+]
